@@ -56,6 +56,10 @@ const MEDIA_GRACE = { video: 90000, image: 8000 };
 // a minute later, and the failover started the whole generation over.
 const OVERRUN_FACTOR = 2.5;
 const MEDIA_POLL_MS = 600;
+// How long a video attachment may stay without a <video> before it is opened,
+// and how often an unanswered attempt is repeated.
+const VIDEO_OPEN_AFTER_MS = 3000;
+const VIDEO_OPEN_RETRY_MS = 30000;
 const IMAGE_TIMEOUT_MS = 240000;
 const VIDEO_TIMEOUT_MS = 600000;
 const MAX_CHAT_IMAGES = 8;
@@ -344,6 +348,8 @@ async function waitForMedia({ page, base, kind, timeoutMs, signal, log }) {
   let askedToAttach = false;
   let busy = false;
   let elapsed = 0;
+  let pendingSince = null;
+  let openedAt = null;
 
   while (true) {
     elapsed = Date.now() - started;
@@ -367,6 +373,21 @@ async function waitForMedia({ page, base, kind, timeoutMs, signal, log }) {
     // not loaded yet -> media is still finalising, keep waiting.
     if (newAtts.some((a) => (a.tid || "").includes(kind))) {
       textDoneAt = null;
+      pendingSince ??= Date.now();
+      if (kind === "video" && Date.now() - pendingSince >= VIDEO_OPEN_AFTER_MS) {
+        if (openedAt !== null && Date.now() - openedAt >= VIDEO_OPEN_RETRY_MS) {
+          // Opened but nothing loaded: close the lightbox and try again.
+          await page.keyboard.press("Escape").catch(() => {});
+          openedAt = null;
+          continue;
+        }
+        const res = (await page.evaluate(dom.openVideoScript(baseAtts)).catch(() => null)) || {};
+        if (res.open && res.src) {
+          log?.info?.("MUSE-WEB", "video read from the opened attachment");
+          return { src: res.src, kind, w: res.w, h: res.h };
+        }
+        if (res.open || res.clicked) openedAt ??= Date.now();
+      }
       continue;
     }
     // No attachment yet. The reply may be genuinely text-only (a refusal), or

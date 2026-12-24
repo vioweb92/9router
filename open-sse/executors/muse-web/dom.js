@@ -12,6 +12,7 @@ const STOP_BUTTON = 'button[aria-label*="Stop" i]';
 // to muse.ai/files as a public link). Nobody answers it here, so it would block
 // for minutes.
 const APPROVAL_CARD = '[data-testid="hatch-inline-approval-card"]';
+const LIGHTBOX = '[data-hatch-media-lightbox]';
 const FILE_INPUT = 'input[type="file"]';
 
 const LOGIN_HINTS = ["log in", "sign in", "create an account", "use another account"];
@@ -74,6 +75,26 @@ export const CHAT_STATE = `(() => {
             approval: !!document.querySelector(${q(APPROVAL_CARD)}),
             attachments: atts, tail };
 })()`;
+
+// A finished video can render as a poster <img> only: muse.ai mounts the
+// <video> when the attachment is opened, in a lightbox. Returns the lightbox
+// video's src once it has one; until then it opens the newest video attachment
+// past `skip`, unless a lightbox is already up.
+export function openVideoScript(skip) {
+  return `(() => {
+  const box = document.querySelector(${q(LIGHTBOX)});
+  if (box) {
+    const v = box.querySelector('video');
+    const src = v ? (v.currentSrc || v.src || '') : '';
+    return { open: true, src, w: v ? v.videoWidth || 0 : 0, h: v ? v.videoHeight || 0 : 0 };
+  }
+  const target = [...document.querySelectorAll(${q(ATTACHMENT)})].slice(${Number(skip) || 0})
+    .filter(a => (a.getAttribute('data-testid') || '').includes('video'))
+    .map(a => a.querySelector('[data-hatch-video-wrapper], [role=button], button')).filter(Boolean).pop();
+  if (target) target.click();
+  return { open: false, clicked: !!target };
+})()`;
+}
 
 // Click "Deny" on every pending approval card; the agent then carries on without
 // the action (and the result stays private instead of becoming a public link).
